@@ -71,15 +71,19 @@ class GMMSampling:
         if len(seg.shape) == 3:
             seg = seg.unsqueeze(0)
 
+        device = seg.device
+
         seg = seg.to(dtype=torch.long)
-        labels_map = { int(k): v for v, k in enumerate(labels)}
+        labels = torch.tensor(labels, dtype=torch.long, device=device)
 
         while True:
-            means = uniform_sample(len(labels), *self.mean_range) # Sample from U(min, max)
+            m = uniform_sample(len(labels), *self.mean_range).to(device) # Sample from U(min, max)
+            means = torch.zeros(max(labels) + 1, device=device)
+            means[labels] = m
 
             # Enforce contrast diff of 10 between WM, GM, and CSF
             def get_matter_mean(key: str):
-                return means[[labels_map[i] for i in matter_map[key]]]
+                return means[[i for i in matter_map[key]]]
             
             wm_mean = get_matter_mean('wm')
             gm_mean = get_matter_mean('gm')
@@ -92,16 +96,18 @@ class GMMSampling:
             ):
                 break
 
-        result = means[seg.apply_(labels_map.get)] # I(i) = mu_(L(i))
+        result = means[seg] # I(i) = mu_(L(i))
         
         smoothing = uniform_sample(1, self.smoothing_range[0], self.smoothing_range[1]).item() # Sample from U(min, max)
-        result = functional.gaussian_blur(result, self.kernel_size, smoothing) # Smoothing 
+        result = functional.gaussian_blur(result, self.kernel_size, smoothing).to(device) # Smoothing 
 
         sigma_min = uniform_sample(1, *self.std_range).item()
-        sigma_k = uniform_sample(len(labels), sigma_min, sigma_min + 5)
+        s = uniform_sample(len(labels), sigma_min, sigma_min + 5).to(device)
+        sigma_k = torch.zeros(max(labels) + 1, device=device)
+        sigma_k[labels] = s
         sigma_map = sigma_k[seg]
 
-        result = torch.clamp(torch.normal(mean=result, std=sigma_map), min=0)
+        result = torch.clamp(torch.normal(mean=result, std=sigma_map).to(device), min=0)
         result = result.unsqueeze(1) # (N, C, H, W, D)
         return result
 
@@ -121,7 +127,8 @@ class GammaTransform:
         Parameters:
             image: Shpae (N, C, H, W, D)
         """
-        g = self.gamma_dist.sample()
+        device = image.device
+        g = self.gamma_dist.sample().to(device)
         # TODO: Make g sample n times to have different batches?
         gamma = torch.clamp(g, *self.gamma_range)
         return torch.pow(image, gamma)
@@ -140,8 +147,9 @@ class BiasField:
         Parameters:
             image: Tensor of shape (N, C, H, W, D)
         """
+        device = image.device
         s = uniform_sample(1, *self.scaling_range).item()
-        bias_field = torch.normal(mean=self.bias_mean, std=self.bias_var ** 0.5, size=(*image.shape[:-3], int(s * image.shape[-3]), int(s * image.shape[-2]), int(s * image.shape[-1])))
+        bias_field = torch.normal(mean=self.bias_mean, std=self.bias_var ** 0.5, size=(*image.shape[:-3], int(s * image.shape[-3]), int(s * image.shape[-2]), int(s * image.shape[-1]))).to(device)
         upsample = torch.nn.functional.interpolate(bias_field, size=image.shape[-3:], mode='trilinear')
         return torch.exp(upsample) * image
 
@@ -161,11 +169,12 @@ class DomainRandomization:
         ])
         self.matter_map: MatterInfo = kwargs.get('matter_map', {})
 
-    def generate_data(self, label: Tensor, dataset: ImageAndMeshDataset):
+    def generate_data(self, label: Tensor, dataset: ImageAndMeshDataset, device: torch.device):
+        label = label.to(device)
         image = self.compose(label, torch.unique(label).tolist(), self.matter_map) 
         image = normalize(image) # Normalize to [0, 1]
         label = torch.stack([
             combine_labels(vl, dataset.voxel_label_names, dataset.LabelMap)
             for vl in label
-        ])
+        ]).to(device)
         return image, label

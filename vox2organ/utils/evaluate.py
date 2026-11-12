@@ -25,6 +25,7 @@ from utils.eval_metrics import MeshDice
 from utils.coordinate_transform import normalize_vertices
 from utils.utils import update_dict
 from utils.mesh import register_mesh_to_voxel_seg
+from data.domain_randomization import DomainRandomization
 
 
 log = logger.get_std_logger(__name__)
@@ -49,6 +50,7 @@ class ModelEvaluator:
         n_v_classes,
         n_m_classes,
         eval_metrics,
+        domain_randomization,
         **kwargs,
     ):
         self._dataset = eval_dataset
@@ -57,6 +59,9 @@ class ModelEvaluator:
         self._n_m_classes = n_m_classes
         self._eval_metrics = eval_metrics
         self._mesh_template = mesh_template
+        if domain_randomization:
+            self.domain_randomization = DomainRandomization(**domain_randomization)
+            log.info('Apply domain randomization for evaluator...')
 
     def evaluate(
         self,
@@ -94,7 +99,7 @@ class ModelEvaluator:
                 if isinstance(model, DDP):
                     batch_size = model.module.batch_size
                 else:
-                    batch_size = model.batch_size
+                    batch_size = 1
             else:
                 batch_size = 1
 
@@ -143,6 +148,10 @@ class ModelEvaluator:
                     # processed at a time
                     img = data["img"].float().to(device)
                     input_img = img.expand(batch_size, *img.shape)
+
+                    if self.domain_randomization:
+                        # Domain randomization
+                        input_img, _ = self.domain_randomization.generate_data(torch.from_numpy(voxel_label.get_fdata()), self._dataset, device)
                     input_meshes = self._mesh_template.create_template_batch_size(
                         batch_size, device=device
                     )

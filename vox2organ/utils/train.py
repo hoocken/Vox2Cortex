@@ -233,7 +233,7 @@ class Solver():
 
         if domain_randomization:
             self.domain_randomization = DomainRandomization(**domain_randomization)
-            log.info('Apply domain randomization...')
+            log.info('Apply domain randomization for Solver...')
 
     @logger.measure_time
     def training_step(self, model, data, iteration):
@@ -465,31 +465,31 @@ class Solver():
                 model.train(self.freeze_pre_trained)
 
             # Iterate over training dataloader
-            # for iter_in_epoch, data in enumerate(training_loader):
-            #     # Log
-            #     if iteration % self.log_every == 0 and self.log_active:
-            #         log.info("Iteration: %d", iteration)
-            #         log.info("Epoch: %d", epoch)
-            #         for i, lr in enumerate(lr_scheduler.get_last_lr()):
-            #             log.info("Lr %d: %.10f", i, lr)
-            #         if logger.wandb_is_active():
-            #             wandb.log({"epoch": epoch}, step=iteration)
-            #             for i, lr in enumerate(lr_scheduler.get_last_lr()):
-            #                 wandb.log({f"lr_{i}": lr}, step=iteration)
+            for iter_in_epoch, data in enumerate(training_loader):
+                # Log
+                if iteration % self.log_every == 0 and self.log_active:
+                    log.info("Iteration: %d", iteration)
+                    log.info("Epoch: %d", epoch)
+                    for i, lr in enumerate(lr_scheduler.get_last_lr()):
+                        log.info("Lr %d: %.10f", i, lr)
+                    if logger.wandb_is_active():
+                        wandb.log({"epoch": epoch}, step=iteration)
+                        for i, lr in enumerate(lr_scheduler.get_last_lr()):
+                            wandb.log({f"lr_{i}": lr}, step=iteration)
 
-            #     # Domain randomization
-            #     if self.domain_randomization:
-            #         label = data[1]
-            #         image, label = self.domain_randomization.generate_data(label, training_set)
-            #         data = (image, label, *data[2:])  
+                # Domain randomization
+                if self.domain_randomization:
+                    label = data[1]
+                    image, label = self.domain_randomization.generate_data(label, training_set, self.rank)
+                    data = (image, label, *data[2:])  
 
-            #     # Training step
-            #     self.training_step(model, data, iteration)
+                # Training step
+                self.training_step(model, data, iteration)
 
-            #     # Launch scheduler step
-            #     lr_scheduler.step()
+                # Launch scheduler step
+                lr_scheduler.step()
 
-            #     iteration += 1
+                iteration += 1
 
             # Validate only in certain epochs and only in rank 0 process
             # In theory, it would be possible to validate also in parallel.
