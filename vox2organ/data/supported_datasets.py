@@ -18,6 +18,7 @@ _run_docker = os.path.isdir("/mnt/code")
 
 class SupportedDatasets(IntEnum):
     """ List supported datasets """
+    IXI_registered_FS = 3 # Is this right?
     ADNI_CSR_large = 4
     AbdomenCT_1K = 22
     AbdomenMRI = 23
@@ -34,6 +35,8 @@ class CortexDatasets(IntEnum):
     """ List cortex datasets """
     ADNI_CSR_large = SupportedDatasets.ADNI_CSR_large.value
 
+class IXIDatasets(IntEnum):
+    IXI_registered_FS = SupportedDatasets.IXI_registered_FS.value
 
 dataset_paths = {
     SupportedDatasets.AbdomenMRI.name: {
@@ -59,5 +62,11 @@ dataset_paths = {
         'FIXED_SPLIT': ["ADNI_large_train_qc_pass.txt",
                         "ADNI_large_val_qc_pass.txt",
                         "ADNI_large_test_qc_pass.txt"], # Read from files
+    },
+    SupportedDatasets.IXI_registered_FS.name: {
+        'RAW_DATA_DIR': '/mnt/data/IXI_registered_FS' if (
+            _run_docker
+        ) else "/mnt/data/IXI_registered_FS",
+        'FIXED_SPLIT': None, # Not supported
     },
 }

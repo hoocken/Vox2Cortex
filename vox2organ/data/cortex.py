@@ -159,3 +159,11 @@ class MindboggleDataset(CortexDataset):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+
+class IXIDataset(CortexDataset):
+
+    seg_file_name = "synthseg.nii.gz"
+    image_file_name = "stripped.nii.gz"
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
