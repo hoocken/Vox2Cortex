@@ -1,5 +1,5 @@
 import random
-from typing import List, Tuple
+from typing import List, TypedDict
 import numpy as np
 import torch
 from torch import Tensor
@@ -7,8 +7,23 @@ from torch.distributions import Gamma
 from torchvision import transforms
 from torchvision.transforms import functional
 
+from data.image_and_mesh_dataset import ImageAndMeshDataset, combine_labels
+
+MatterInfo = TypedDict('NameInfo', {'wm': List[int], 'gm': List[int], 'csf': List[int]})
+
 def uniform_sample(size: int, min: int, max: int) -> Tensor:
     return torch.rand(size) * (max - min) + min
+
+def normalize(image: Tensor):
+    """
+    Normalize image to [0, 1]
+
+    Parameters:
+        image: Tensor of shape (N, C, H, W, D)
+    """
+    reduce_dim = [-1, -2, -3]
+    return (image - torch.amin(image, dim=reduce_dim)) / (torch.amax(image, dim=reduce_dim) - torch.amin(image, dim=reduce_dim))
+
     
 class ComposeTransform:
     """Transform class that combines multiple other transforms into one"""
@@ -18,13 +33,18 @@ class ComposeTransform:
         """
         self.transforms = transforms
 
-    def __call__(self, images, seg):
+    def __call__(self, *args):
+        result = args
         for transform in self.transforms:
-            images, seg = transform(images, seg)
-        return images, seg
+            if torch.is_tensor(result):
+                result = transform(result)
+            else:
+                result = transform(*result)
+
+        return result
 
 class GMMSampling:
-    def __init__(self, mean_range=(25, 200), smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5)):
+    def __init__(self, mean_range=(25, 200), smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5), **kwargs):
         """
         Parameters:
             means: List of means where means[k] is the mean of label k 
@@ -37,19 +57,41 @@ class GMMSampling:
         self.std_range = std_range
 
 
-    def __call__(self, seg: Tensor, labels: List):
+    def __call__(self, seg: Tensor, labels: List, matter_map: MatterInfo):
         """
+        Samples intensities conditioned on the labels. A contrast difference of 10
+        is enforced between white matter, gray matter, and cerebrospinal fluid. The 
+        mapping from each brain matter to the labels are probided from matter_map.
+
         Parameters:
             seg: Labelmap (H, W, D) or (N, H, W, D)
             labels: List of all labels
+            matter_map: A dictionary mapping 'wm', 'gm', and 'csf' to the labels.
         """
         if len(seg.shape) == 3:
             seg = seg.unsqueeze(0)
 
         seg = seg.to(dtype=torch.long)
         labels_map = { int(k): v for v, k in enumerate(labels)}
-        means = uniform_sample(len(labels), *self.mean_range) # Sample from U(min, max)
-        # TODO: Enforce contrast diff of 10 between labels
+
+        while True:
+            means = uniform_sample(len(labels), *self.mean_range) # Sample from U(min, max)
+
+            # Enforce contrast diff of 10 between WM, GM, and CSF
+            def get_matter_mean(key: str):
+                return means[[labels_map[i] for i in matter_map[key]]]
+            
+            wm_mean = get_matter_mean('wm')
+            gm_mean = get_matter_mean('gm')
+            csf_mean = get_matter_mean('csf')
+
+            if (
+                torch.any(torch.abs(wm_mean - gm_mean) >= 10) and
+                torch.any(torch.abs(wm_mean - csf_mean) >= 10) and
+                torch.any(torch.abs(gm_mean - csf_mean) >= 10)
+            ):
+                break
+
         result = means[seg.apply_(labels_map.get)] # I(i) = mu_(L(i))
         
         smoothing = uniform_sample(1, self.smoothing_range[0], self.smoothing_range[1]).item() # Sample from U(min, max)
@@ -60,13 +102,14 @@ class GMMSampling:
         sigma_map = sigma_k[seg]
 
         result = torch.clamp(torch.normal(mean=result, std=sigma_map), min=0)
-        return result.unsqueeze(1) # (N, C, H, W, D)
+        result = result.unsqueeze(1) # (N, C, H, W, D)
+        return result
 
 class GammaTransform:
-    """
-    Implemented according to torchio, which raises the values to the power of gamma.
-    """
-    def __init__(self, gamma_concentration=0.5, gamma_rate=0.5, gamma_range=(0.5, 2)):
+    def __init__(self, gamma_concentration=0.5, gamma_rate=0.5, gamma_range=(0.5, 2), **kwargs):
+        """
+        Implemented according to torchio, which raises the values to the power of gamma.
+        """
         self.gamma_concentration = gamma_concentration
         self.gamma_rate = gamma_rate
         self.gamma_range = gamma_range
@@ -79,11 +122,15 @@ class GammaTransform:
             image: Shpae (N, C, H, W, D)
         """
         g = self.gamma_dist.sample()
+        # TODO: Make g sample n times to have different batches?
         gamma = torch.clamp(g, *self.gamma_range)
         return torch.pow(image, gamma)
 
 class BiasField:
-    def __init__(self, scaling_range=(0.01, 0.04), bias_mean=0, bias_var=0.6):
+    def __init__(self, scaling_range=(0.01, 0.04), bias_mean=0, bias_var=0.6, **kwargs):
+        """
+        Add a varying bias field to the intensities
+        """
         self.scaling_range = scaling_range
         self.bias_mean = bias_mean
         self.bias_var = bias_var
@@ -97,12 +144,28 @@ class BiasField:
         bias_field = torch.normal(mean=self.bias_mean, std=self.bias_var ** 0.5, size=(*image.shape[:-3], int(s * image.shape[-3]), int(s * image.shape[-2]), int(s * image.shape[-1])))
         upsample = torch.nn.functional.interpolate(bias_field, size=image.shape[-3:], mode='trilinear')
         return torch.exp(upsample) * image
-        
 
 
+class DomainRandomization:
+    def __init__(self, **kwargs):
+        """
+        Compose transformations from labelmaps to generate new data. First, it takes in a labelmap
+        and does GMM sampling of the intensities. A contrast difference of 10 is enforced between the
+        white matter, gray matter, and cerebrospinal fluid. Afterwards, a gamma transformation and a
+        varying bias field is applied. Lastly, the intensities are normalized to be [0, 1]
+        """
+        self.compose = ComposeTransform([
+            GMMSampling(**kwargs),
+            GammaTransform(**kwargs),
+            BiasField(**kwargs),
+        ])
+        self.matter_map: MatterInfo = kwargs.get('matter_map', {})
 
-
-
-
-
-
+    def generate_data(self, label: Tensor, dataset: ImageAndMeshDataset):
+        image = self.compose(label, torch.unique(label).tolist(), self.matter_map) 
+        image = normalize(image) # Normalize to [0, 1]
+        label = torch.stack([
+            combine_labels(vl, dataset.voxel_label_names, dataset.LabelMap)
+            for vl in label
+        ])
+        return image, label

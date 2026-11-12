@@ -106,6 +106,11 @@ hyper_ps_default = {
     # Whether to do overfitting; this is helpful for debugging
     'OVERFIT': False,
 
+    # If True, applies Domain Randomization
+    'DOMAIN_RANDOMIZATION': {
+        'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
+    },
+
     # If execution times should be measured for some functions
     'TIME_LOGGING': False,
 
@@ -190,10 +195,10 @@ hyper_ps_default = {
     ### Data ###
 
     # Directory of raw data, usually preprocessed from 'FS_DIR'
-    'RAW_DATA_DIR': "/raw/data/dir", # <<<< Needs to set (e.g. in main.py)
+    'RAW_DATA_DIR': "/mnt/data/IXI_registered_FS/IXI048", # <<<< Needs to set (e.g. in main.py)
 
     # The dataset to use, see data.supported_datasets
-    'DATASET': 'ADNI_CSR_large',
+    'DATASET': 'IXI_registered_FS',
 
     # Whether to resample training targets (points etc.) every epoch
     'RESAMPLE_TARGETS': True,

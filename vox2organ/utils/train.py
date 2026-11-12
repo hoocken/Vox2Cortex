@@ -46,7 +46,9 @@ from utils.model_names import (
     BEST_MODEL_NAME,
     FINAL_MODEL_NAME
 )
-
+from data.domain_randomization import (
+    DomainRandomization,
+)
 
 log = logger.get_std_logger(__name__)
 
@@ -180,6 +182,7 @@ class Solver():
         scheduler_class,
         batch_size,
         resample_targets,
+        domain_randomization,
         **kwargs
     ):
 
@@ -228,6 +231,10 @@ class Solver():
         self.use_wandb = kwargs.get('use_wandb', False)
         self.save_models = kwargs.get('save_models', True)
 
+        if domain_randomization:
+            self.domain_randomization = DomainRandomization(**domain_randomization)
+            log.info('Apply domain randomization...')
+
     @logger.measure_time
     def training_step(self, model, data, iteration):
         """ One training step.
@@ -237,7 +244,6 @@ class Solver():
         :param iteration: The training iteration (used for logging)
         :returns: The overall (weighted) loss.
         """
-
         # Loss
         loss_total = self.compute_loss(model, data, iteration)
 
@@ -459,25 +465,31 @@ class Solver():
                 model.train(self.freeze_pre_trained)
 
             # Iterate over training dataloader
-            for iter_in_epoch, data in enumerate(training_loader):
-                # Log
-                if iteration % self.log_every == 0 and self.log_active:
-                    log.info("Iteration: %d", iteration)
-                    log.info("Epoch: %d", epoch)
-                    for i, lr in enumerate(lr_scheduler.get_last_lr()):
-                        log.info("Lr %d: %.10f", i, lr)
-                    if logger.wandb_is_active():
-                        wandb.log({"epoch": epoch}, step=iteration)
-                        for i, lr in enumerate(lr_scheduler.get_last_lr()):
-                            wandb.log({f"lr_{i}": lr}, step=iteration)
+            # for iter_in_epoch, data in enumerate(training_loader):
+            #     # Log
+            #     if iteration % self.log_every == 0 and self.log_active:
+            #         log.info("Iteration: %d", iteration)
+            #         log.info("Epoch: %d", epoch)
+            #         for i, lr in enumerate(lr_scheduler.get_last_lr()):
+            #             log.info("Lr %d: %.10f", i, lr)
+            #         if logger.wandb_is_active():
+            #             wandb.log({"epoch": epoch}, step=iteration)
+            #             for i, lr in enumerate(lr_scheduler.get_last_lr()):
+            #                 wandb.log({f"lr_{i}": lr}, step=iteration)
 
-                # Training step
-                self.training_step(model, data, iteration)
+            #     # Domain randomization
+            #     if self.domain_randomization:
+            #         label = data[1]
+            #         image, label = self.domain_randomization.generate_data(label, training_set)
+            #         data = (image, label, *data[2:])  
 
-                # Launch scheduler step
-                lr_scheduler.step()
+            #     # Training step
+            #     self.training_step(model, data, iteration)
 
-                iteration += 1
+            #     # Launch scheduler step
+            #     lr_scheduler.step()
+
+            #     iteration += 1
 
             # Validate only in certain epochs and only in rank 0 process
             # In theory, it would be possible to validate also in parallel.

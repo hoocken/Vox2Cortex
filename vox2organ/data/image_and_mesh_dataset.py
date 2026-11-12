@@ -7,7 +7,7 @@ import os
 import random
 import warnings
 import collections.abc as abc
-from typing import Union, Sequence
+from typing import Dict, Union, Sequence
 from abc import ABC, abstractmethod
 
 import torch
@@ -110,6 +110,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         seg_ground_truth: str = "voxelized_meshes",
         check_dir: str = "../to_check",
         sanity_check_data: bool = True,
+        domain_randomization: Dict = None,
         **kwargs
     ):
         super().__init__(ids, mode)
@@ -132,6 +133,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         )
         self.n_m_classes = len(mesh_file_names)
         self.seg_ground_truth = seg_ground_truth
+        self.domain_randomization = domain_randomization
         self.n_ref_points_per_structure = n_ref_points_per_structure
         self.n_min_vertices, self.n_max_vertices = None, None
         self.n_v_classes = len(self.voxel_label_names) + 1  # +1 for background
@@ -187,10 +189,11 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             self.voxel_labels, _ = self._load_data3D_and_transform(
                 seg_file_name, is_label=True
             )
-            self.voxel_labels = [
-                combine_labels(vl, self.voxel_label_names, self.LabelMap)
-                for vl in self.voxel_labels
-            ]
+            if not self.domain_randomization:
+                self.voxel_labels = [
+                    combine_labels(vl, self.voxel_label_names, self.LabelMap)
+                    for vl in self.voxel_labels
+                ]
 
         # Meshes
         self.mesh_labels = self._load_dataMesh_raw(meshnames=mesh_file_names)
