@@ -231,6 +231,7 @@ class Solver():
         self.use_wandb = kwargs.get('use_wandb', False)
         self.save_models = kwargs.get('save_models', True)
 
+        self.domain_randomization = None
         if domain_randomization:
             self.domain_randomization = DomainRandomization(**domain_randomization)
             log.info('Apply domain randomization for Solver...')

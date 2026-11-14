@@ -59,6 +59,7 @@ class ModelEvaluator:
         self._n_m_classes = n_m_classes
         self._eval_metrics = eval_metrics
         self._mesh_template = mesh_template
+        self.domain_randomization = None
         if domain_randomization:
             self.domain_randomization = DomainRandomization(**domain_randomization)
             log.info('Apply domain randomization for evaluator...')
