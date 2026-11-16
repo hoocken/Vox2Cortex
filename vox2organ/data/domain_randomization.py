@@ -134,13 +134,14 @@ class GammaTransform:
         return torch.pow(image, gamma)
 
 class BiasField:
-    def __init__(self, scaling_range=(0.01, 0.04), bias_mean=0, bias_var=0.6, **kwargs):
+    def __init__(self, scaling_range=(0.01, 0.04), bias_mean=0, bias_var=0.6, min_size=4, **kwargs):
         """
         Add a varying bias field to the intensities
         """
         self.scaling_range = scaling_range
         self.bias_mean = bias_mean
         self.bias_var = bias_var
+        self.min_size = min_size
 
     def __call__(self, image):
         """
@@ -149,7 +150,10 @@ class BiasField:
         """
         device = image.device
         s = uniform_sample(1, *self.scaling_range).item()
-        bias_field = torch.normal(mean=self.bias_mean, std=self.bias_var ** 0.5, size=(*image.shape[:-3], int(s * image.shape[-3]), int(s * image.shape[-2]), int(s * image.shape[-1]))).to(device)
+
+        scaled_size = [max(int(s * image.shape[i]), self.min_size) for i in range(-3, 0)]
+
+        bias_field = torch.normal(mean=self.bias_mean, std=self.bias_var ** 0.5, size=(*image.shape[:-3], *scaled_size)).to(device)
         upsample = torch.nn.functional.interpolate(bias_field, size=image.shape[-3:], mode='trilinear')
         return torch.exp(upsample) * image
 
