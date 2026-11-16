@@ -35,6 +35,13 @@ TEMPLATE_SPECS = {
         "group_structs": [["lh_white", "rh_white"], ["lh_pial", "rh_pial"]],
         "virtual_edges": [[0, 2], [1, 3]],
     },
+    "fsaverage6-smooth-rh": {
+        "path": os.path.join(TEMPLATE_PATH, "brain_template", "fsaverage6"),
+        "mesh_suffix": "_smoothed.ply",
+        "parc_labels": False,
+        "group_structs": [["rh_white"], ["rh_pial"]],
+        "virtual_edges": [[0, 1]],
+    },
     "fsaverage-smooth-no-parc": {
         "path": os.path.join(TEMPLATE_PATH, "brain_template", "fsaverage"),
         "mesh_suffix": "_smoothed.ply",

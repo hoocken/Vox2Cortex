@@ -84,6 +84,21 @@ hyper_ps_groups = {
         'MESH_TEMPLATE_ID': 'fsaverage6-smooth-no-parc',
     },
 
+    'V2C-Flow-S-small-rh': {
+        'BASE_GROUP': 'V2C-Flow-S',
+        'STRUCTURE_TYPE': 'rh-only',
+        'N_M_CLASSES': 2,
+        'MESH_LOSS_FUNC_WEIGHTS': [
+            [1.0] * 2,  # Chamfer
+            [1.0] * 2, # Edge
+            [0.0001] * 2  # NC
+        ],
+        'MESH_TEMPLATE_ID': "fsaverage6-smooth-rh",
+        'STRUCTURE_TYPE': 'rh-only',
+        'PATCH_SIZE': [96, 208, 192],
+        'SELECT_PATCH_SIZE': [96, 208, 192],
+    },
+
     'V2C-Flow-F': {
         'BASE_GROUP': 'V2C-Flow-S',
         'MESH_TEMPLATE_ID': 'fsaverage-no-parc',
