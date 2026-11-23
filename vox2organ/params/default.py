@@ -108,6 +108,7 @@ hyper_ps_default = {
 
     # If True, applies Domain Randomization
     'DOMAIN_RANDOMIZATION': {
+        'batch_size': 32,
         'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
     },
 
@@ -308,7 +309,7 @@ hyper_ps_default = {
     'ACCUMULATE_N_GRADIENTS': 1,
 
     # The number of training epochs
-    'N_EPOCHS': 500,
+    'N_EPOCHS': 50,
 
     # The optimizer used for training
     'OPTIMIZER_CLASS': torch.optim.AdamW,

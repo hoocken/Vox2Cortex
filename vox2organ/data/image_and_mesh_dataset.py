@@ -481,10 +481,9 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             raise Exception("Not supported if domain_randomization is set to None!")
 
         N = len(self.original_labels)
-        iters = ceil(N / dr_batch_size)
-
         randomized_labels = random.sample(self.original_labels, len(self.original_labels))
-        for i in tqdm(range(iters), desc="Applying domain randomization..."):
+        
+        for i in tqdm(range(0, N, dr_batch_size), desc="Applying domain randomization..."):
             end_range = i + dr_batch_size if i + dr_batch_size < N else N
             labels = randomized_labels[i:end_range]
             labels = torch.stack(labels).to(device)

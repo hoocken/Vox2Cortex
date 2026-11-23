@@ -101,6 +101,9 @@ class ModelEvaluator:
             else:
                 batch_size = 1
 
+        if self.domain_randomization:
+            self._dataset.apply_domain_randomization(self.domain_randomization['batch_size'], device)
+
         # Iterate over data split
         for i in tqdm(
             range(len(self._dataset)), desc=f"Evaluate on {device}..."
@@ -146,10 +149,7 @@ class ModelEvaluator:
                     # processed at a time
                     img = data["img"].float().to(device)
                     input_img = img.expand(batch_size, *img.shape)
-
-                    if self.domain_randomization:
-                        self._dataset.apply_domain_randomization(self.domain_randomization['batch_size'], device)
-                        
+                    
                     input_meshes = self._mesh_template.create_template_batch_size(
                         batch_size, device=device
                     )
