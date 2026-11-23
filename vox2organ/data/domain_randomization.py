@@ -1,13 +1,8 @@
-import random
 from typing import List, TypedDict
-import numpy as np
 import torch
 from torch import Tensor
 from torch.distributions import Gamma
-from torchvision import transforms
 from torchvision.transforms import functional
-
-from data.image_and_mesh_dataset import ImageAndMeshDataset, combine_labels
 
 MatterInfo = TypedDict('NameInfo', {'wm': List[int], 'gm': List[int], 'csf': List[int]})
 
@@ -22,7 +17,9 @@ def normalize(image: Tensor):
         image: Tensor of shape (N, C, H, W, D)
     """
     reduce_dim = [-1, -2, -3]
-    return (image - torch.amin(image, dim=reduce_dim)) / (torch.amax(image, dim=reduce_dim) - torch.amin(image, dim=reduce_dim))
+    min = torch.amin(image, dim=reduce_dim, keepdim=True)
+    max = torch.amax(image, dim=reduce_dim, keepdim=True)
+    return (image - min) / (max - min)
 
     
 class ComposeTransform:
@@ -173,12 +170,9 @@ class DomainRandomization:
         ])
         self.matter_map: MatterInfo = kwargs.get('matter_map', {})
 
-    def generate_data(self, label: Tensor, dataset: ImageAndMeshDataset, device: torch.device):
+    def generate_data(self, label: Tensor, device: torch.device):
         label = label.to(device)
-        image = self.compose(label, torch.unique(label).tolist(), self.matter_map) 
+        image = self.compose(label, torch.unique(label).tolist(), self.matter_map)
         image = normalize(image) # Normalize to [0, 1]
-        label = torch.stack([
-            combine_labels(vl, dataset.voxel_label_names, dataset.LabelMap)
-            for vl in label
-        ]).to(device)
-        return image, label
+        
+        return image

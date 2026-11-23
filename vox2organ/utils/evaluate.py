@@ -59,10 +59,7 @@ class ModelEvaluator:
         self._n_m_classes = n_m_classes
         self._eval_metrics = eval_metrics
         self._mesh_template = mesh_template
-        self.domain_randomization = None
-        if domain_randomization:
-            self.domain_randomization = DomainRandomization(**domain_randomization)
-            log.info('Apply domain randomization for evaluator...')
+        self.domain_randomization = domain_randomization
 
     def evaluate(
         self,
@@ -151,8 +148,8 @@ class ModelEvaluator:
                     input_img = img.expand(batch_size, *img.shape)
 
                     if self.domain_randomization:
-                        # Domain randomization
-                        input_img, _ = self.domain_randomization.generate_data(torch.from_numpy(voxel_label.get_fdata()), self._dataset, device)
+                        self._dataset.apply_domain_randomization(self.domain_randomization['batch_size'], device)
+                        
                     input_meshes = self._mesh_template.create_template_batch_size(
                         batch_size, device=device
                     )

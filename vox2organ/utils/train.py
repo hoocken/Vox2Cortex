@@ -14,6 +14,7 @@ import torch
 import torch.multiprocessing as mp
 import torch.distributed as dist
 import numpy as np
+from tqdm import tqdm
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.nn.utils import clip_grad_norm_
 from torch.cuda.amp import GradScaler, autocast
@@ -231,10 +232,7 @@ class Solver():
         self.use_wandb = kwargs.get('use_wandb', False)
         self.save_models = kwargs.get('save_models', True)
 
-        self.domain_randomization = None
-        if domain_randomization:
-            self.domain_randomization = DomainRandomization(**domain_randomization)
-            log.info('Apply domain randomization for Solver...')
+        self.domain_randomization = domain_randomization
 
     @logger.measure_time
     def training_step(self, model, data, iteration):
@@ -451,6 +449,8 @@ class Solver():
         iteration = (start_epoch - 1) * len(training_loader) + 1
 
         for epoch in range(start_epoch, self.n_epochs+1):
+            if self.domain_randomization:
+                training_set.apply_domain_randomization(self.domain_randomization['batch_size'], self.rank)            
 
             # Tell distributed sampler which epoch it is
             try:
@@ -466,7 +466,7 @@ class Solver():
                 model.train(self.freeze_pre_trained)
 
             # Iterate over training dataloader
-            for iter_in_epoch, data in enumerate(training_loader):
+            for iter_in_epoch, data in tqdm(enumerate(training_loader), desc="Train sample"):
                 # Log
                 if iteration % self.log_every == 0 and self.log_active:
                     log.info("Iteration: %d", iteration)
@@ -477,12 +477,6 @@ class Solver():
                         wandb.log({"epoch": epoch}, step=iteration)
                         for i, lr in enumerate(lr_scheduler.get_last_lr()):
                             wandb.log({f"lr_{i}": lr}, step=iteration)
-
-                # Domain randomization
-                if self.domain_randomization:
-                    label = data[1]
-                    image, label = self.domain_randomization.generate_data(label, training_set, self.rank)
-                    data = (image, label, *data[2:])  
 
                 # Training step
                 self.training_step(model, data, iteration)

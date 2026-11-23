@@ -3,6 +3,7 @@
 __author__ = "Fabi Bongratz"
 __email__ = "fabi.bongratz@gmail.com"
 
+from math import ceil
 import os
 import random
 import warnings
@@ -36,6 +37,7 @@ from data.dataset import (
     flip_img,
     img_with_patch_size,
 )
+from data.domain_randomization import DomainRandomization
 
 
 log = logger.get_std_logger(__name__)
@@ -159,6 +161,12 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         assert self.__len__() == len(self.voxel_labels)
         assert self.__len__() == len(self.mesh_labels)
         assert self.__len__() == len(self.trans_affine)
+
+        self.domain_randomization = None
+        if domain_randomization:
+            self.original_images = self.images.copy()
+            self.original_labels = self.voxel_labels.copy()
+            self.domain_randomization = DomainRandomization(**domain_randomization)
 
         # if self._augment:
         #    self.check_augmentation_normals()
@@ -467,6 +475,31 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         log.debug("Dataset file %s", self.ids[index])
 
         return (img, voxel_label, *mesh_label)
+
+    def apply_domain_randomization(self, dr_batch_size: int, device: torch.device):
+        if self.domain_randomization is None:
+            raise Exception("Not supported if domain_randomization is set to None!")
+
+        N = len(self.original_labels)
+        iters = ceil(N / dr_batch_size)
+
+        randomized_labels = random.sample(self.original_labels, len(self.original_labels))
+        for i in tqdm(range(iters), desc="Applying domain randomization..."):
+            end_range = i + dr_batch_size if i + dr_batch_size < N else N
+            labels = randomized_labels[i:end_range]
+            labels = torch.stack(labels).to(device)
+
+            images = self.domain_randomization.generate_data(labels, device)
+            images = images.squeeze(1) # Squeeze color channel
+            images = list(torch.unbind(images.cpu(), dim=0)) # Change back to list
+
+            labels = [
+                combine_labels(vl, self.voxel_label_names, self.LabelMap)
+                for vl in labels
+            ]
+
+            self.images[i:end_range] = images
+            self.voxel_labels[i:end_range] = labels
 
     def _get_mesh_target_no_faces(self, index):
         return [target[index] for target in self.mesh_targets]
