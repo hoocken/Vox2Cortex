@@ -108,6 +108,7 @@ hyper_ps_default = {
 
     # If True, applies Domain Randomization
     'DOMAIN_RANDOMIZATION': {
+        'apply': ['validate', 'test'], # 'test', 'validate'
         'batch_size': 32,
         'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
     },
