@@ -154,6 +154,8 @@ def test_routine(hps: dict, resume=False):
         **TEMPLATE_SPECS[test_hps['MESH_TEMPLATE_ID']]
     )
 
+    dr = test_hps_lower['domain_randomization']
+    test_hps_lower['domain_randomization'] = dr if dr and 'test' in dr['apply'] else None 
     evaluator = ModelEvaluator(
         eval_dataset=test_set,
         save_dir=test_dir,

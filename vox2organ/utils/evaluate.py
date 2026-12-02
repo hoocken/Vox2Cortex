@@ -294,6 +294,7 @@ class ModelEvaluator:
         subdir = os.path.join(self._save_dir, filename)
         if not os.path.isdir(subdir):
             os.mkdir(subdir)
+            
         if remove_previous_meshes:
             previous_meshes = glob.glob(os.path.join(subdir, "*_epoch_*.ply"))
             previous_segs = glob.glob(os.path.join(subdir, "*_epoch_*.nii.gz"))
@@ -301,6 +302,19 @@ class ModelEvaluator:
                 os.remove(mn)
             for seg in previous_segs:
                 os.remove(seg)
+
+        # Save data
+        data = self._dataset.get_data_element(index)
+        img = self._dataset.label_to_original_size(
+            data["img"][0], is_label=False
+        )
+        data_nifti = nib.Nifti1Image(
+            img.cpu().numpy(),
+            self._dataset.image_affine(index),
+        )
+        data_fn = os.path.join(subdir, f"data_epoch_{epoch}.nii.gz")
+        nib.save(data_nifti, data_fn)
+
         if voxel_pred is not None:
             pred_nifti = nib.Nifti1Image(
                 voxel_pred.cpu().numpy(),

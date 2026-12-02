@@ -784,11 +784,13 @@ def training_routine(hps: dict, resume=False):
     )
 
     # Evaluation during training on validation set
+    dr = hps_lower['domain_randomization']
     evaluator = ModelEvaluator(
         eval_dataset=validation_set,
         mesh_template=template,
         save_dir=logger.get_eval_dir(),
-        **hps_lower
+        # **hps_lower,
+        **{**hps_lower, 'domain_randomization': dr if dr and 'validate' in dr['apply'] else None }
     )
 
     world_size = len(hps['DEVICE'])
