@@ -481,8 +481,11 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             raise Exception("Not supported if domain_randomization is set to None!")
 
         N = len(self.original_labels)
-        randomized_labels = random.sample(self.original_labels, len(self.original_labels))
-        
+        random_index = random.sample(range(len(self.original_labels)), len(self.original_labels))
+        randomized_labels = [self.original_labels[i] for i in random_index]
+
+        res_images = []
+        res_labels = []
         for i in tqdm(range(0, N, dr_batch_size), desc="Applying domain randomization..."):
             end_range = i + dr_batch_size if i + dr_batch_size < N else N
             labels = randomized_labels[i:end_range]
@@ -497,8 +500,13 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                 for vl in labels
             ]
 
-            self.images[i:end_range] = images
-            self.voxel_labels[i:end_range] = labels
+            res_images.extend(images)
+            res_labels.extend(labels)
+
+        # Reshuffle back
+        for current_pos, orig_pos in enumerate(random_index):
+            self.images[orig_pos] = res_images[current_pos]
+            self.voxel_labels[orig_pos] = res_labels[current_pos]
 
     def _get_mesh_target_no_faces(self, index):
         return [target[index] for target in self.mesh_targets]
