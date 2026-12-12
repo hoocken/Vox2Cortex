@@ -204,7 +204,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                 ]
 
         # Meshes
-        self.mesh_labels = self._load_dataMesh_raw(meshnames=mesh_file_names)
+        self.mesh_labels, self.mesh_filenames = self._load_dataMesh_raw(meshnames=mesh_file_names)
         self._transform_meshes_as_images(img_transforms)
 
         # Voxelize meshes if voxelized meshes have not been created so far
@@ -213,7 +213,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             self.sanity_checks or self.seg_ground_truth == "voxelized_meshes"
         ):
             self.voxelized_meshes = self._create_voxel_labels_from_meshes(
-                self.mesh_labels
+                self.mesh_labels, self.mesh_filenames
             )
 
         # Assert conformity of voxel labels and voxelized meshes
@@ -232,23 +232,23 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                         self._check_dir, f"diff_mesh_voxel_label_{out_fn}.png"
                     ),
                 )
-                if iou < 0.9:
-                    log.warning(
-                        f"Small IoU ({iou}) of voxel label and voxelized mesh"
-                        f" label {self.ids[i]}, check files at {self._check_dir}"
-                    )
-                    img = nib.Nifti1Image(vl.squeeze().cpu().numpy(), np.eye(4))
-                    nib.save(
-                        img, os.path.join(self._check_dir, "data_voxel_label.nii.gz")
-                    )
-                    img = nib.Nifti1Image(vm.squeeze().cpu().numpy(), np.eye(4))
-                    nib.save(
-                        img, os.path.join(self._check_dir, "data_mesh_label.nii.gz")
-                    )
-                    img = nib.Nifti1Image(
-                        self.images[i].squeeze().cpu().numpy(), np.eye(4)
-                    )
-                    nib.save(img, os.path.join(self._check_dir, "data_img.nii.gz"))
+                # if iou < 0.9:
+                # log.warning(
+                #     f"Small IoU ({iou}) of voxel label and voxelized mesh"
+                #     f" label {self.ids[i]}, check files at {self._check_dir}"
+                # )
+                img = nib.Nifti1Image(vl.squeeze().cpu().numpy(), np.eye(4))
+                nib.save(
+                    img, os.path.join(self._check_dir, f"data_voxel_label_{self.ids[i]}.nii.gz")
+                )
+                img = nib.Nifti1Image(vm.squeeze().cpu().numpy(), np.eye(4))
+                nib.save(
+                    img, os.path.join(self._check_dir, f"data_mesh_label_{self.ids[i]}.nii.gz")
+                )
+                img = nib.Nifti1Image(
+                    self.images[i].squeeze().cpu().numpy(), np.eye(4)
+                )
+                nib.save(img, os.path.join(self._check_dir, f"data_img_{self.ids[i]}.nii.gz"))
 
         # Use voxelized meshes as voxel ground truth
         if self.seg_ground_truth == "voxelized_meshes":
@@ -642,7 +642,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
 
         return img_orig
 
-    def _create_voxel_labels_from_meshes(self, mesh_labels):
+    def _create_voxel_labels_from_meshes(self, mesh_labels, mesh_label_names=None):
         """Return the voxelized meshes as 3D voxel labels."""
         data = []
         # Iterate over subjects
@@ -650,10 +650,16 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             enumerate(mesh_labels), position=0, leave=True, desc="Voxelize meshes..."
         ):
             voxelized = torch.zeros(self.patch_size, dtype=torch.long)
+
             # Iterate over meshes
-            for j, (v, f) in enumerate(zip(m.verts_list(), m.faces_list()), start=1):
+            for j, (v, f) in enumerate(zip(m.verts_list(), m.faces_list()), start=0):
                 voxel_label = voxelize_mesh(v, f, self.patch_size)
-                voxelized[voxel_label != 0] = j
+                if not mesh_label_names is None:
+                    if 'pial' in mesh_label_names[i][j]: # If pial, don't paint over
+                        voxelized[(voxel_label != 0) & (voxelized == 0)] = j + 1
+                        continue
+
+                voxelized[voxel_label != 0] = j + 1
 
             data.append(voxelized)
 
@@ -681,6 +687,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         a mesh cannot be found, a dummy is inserted if it is a test split.
         """
         data = []
+        label_names = []
         assert len(self.trans_affine) == 0, "Should be empty."
         for fn in tqdm(self.ids, position=0, leave=True, desc="Loading meshes..."):
             # Voxel coords
@@ -690,6 +697,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             self.trans_affine.append(world2vox_affine)
             file_vertices = []
             file_faces = []
+            names = []
             for mn in meshnames:
                 try:
                     mesh = trimesh.load_mesh(
@@ -723,12 +731,14 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                 # Add to structures of file
                 file_vertices.append(torch.from_numpy(mesh.vertices).float())
                 file_faces.append(torch.from_numpy(mesh.faces).long())
+                names.append(mn)
 
             # Treat as a batch of meshes
             mesh = Meshes(file_vertices, file_faces)
             data.append(mesh)
+            label_names.append(names)
 
-        return data
+        return data, label_names
 
     def create_training_targets(self, remove_meshes=False):
         """Sample surface points, normals and curvaturs from meshes."""
