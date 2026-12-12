@@ -51,6 +51,7 @@ class ModelEvaluator:
         n_m_classes,
         eval_metrics,
         domain_randomization,
+        force_run,
         **kwargs,
     ):
         self._dataset = eval_dataset
@@ -60,6 +61,7 @@ class ModelEvaluator:
         self._eval_metrics = eval_metrics
         self._mesh_template = mesh_template
         self.domain_randomization = domain_randomization
+        self.force_run = force_run
 
     def evaluate(
         self,
@@ -81,7 +83,7 @@ class ModelEvaluator:
             self._dataset.get_ID_from_index(0),
             f"{mesh_0_name}_epoch_{epoch}.ply"
         )
-        if os.path.exists(file_0):
+        if os.path.exists(file_0) and not self.force_run:
             log.info(f"Found {file_0}, loading data for evaluation")
             run_model = False
         else:

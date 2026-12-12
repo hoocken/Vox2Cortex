@@ -113,6 +113,12 @@ hyper_ps_default = {
         'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
     },
 
+    # Force run when testing
+    'FORCE_RUN': False,
+
+    # Suffix for evaluation dir (helpful when multiple evaluations exist)
+    'EVAL_DIR_SUFFIX': '',
+
     # If execution times should be measured for some functions
     'TIME_LOGGING': False,
 

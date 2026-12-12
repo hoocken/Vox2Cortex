@@ -59,7 +59,10 @@ def _assemble_test_hps(hps, training_hps):
     test_hps['SANITY_CHECK_DATA'] = hps['SANITY_CHECK_DATA']
     test_hps['EVAL_METRICS'] = hps['EVAL_METRICS']
     test_hps['REGISTER_MESHES_TO_VOXELS'] = hps['REGISTER_MESHES_TO_VOXELS']
-
+    test_hps['DOMAIN_RANDOMIZATION'] = hps['DOMAIN_RANDOMIZATION']
+    test_hps['FORCE_RUN'] = hps['FORCE_RUN']
+    test_hps['EVAL_DIR_SUFFIX'] = hps['EVAL_DIR_SUFFIX']
+    
     # Warnings
     if hps['MESH_TEMPLATE_ID'] != training_hps['MESH_TEMPLATE_ID']:
         log.warning(
@@ -113,6 +116,7 @@ def test_routine(hps: dict, resume=False):
             + test_hps['MESH_TEMPLATE_ID']
             + f"_{test_hps['DATASET']}"
             + f"_n_{test_hps['MODEL_CONFIG']['N_EULER_STEPS']}"
+            + test_hps['EVAL_DIR_SUFFIX']
         )
     )
     test_dir = logger.get_eval_dir()

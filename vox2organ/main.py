@@ -218,6 +218,7 @@ def main(hyper_ps):
                            "- If not specified, experiments are automatically"
                            " enumerated with exp_i and stored in"
                            " the experiment_base_dir.")
+    argparser.add_argument('--force_run', action='store_true')
     args = argparser.parse_args()
 
     ovwr(hyper_ps, 'EXPERIMENT_NAME', args.exp_name)
@@ -236,6 +237,7 @@ def main(hyper_ps):
     ovwr(hyper_ps, 'MASTER_PORT', args.master_port)
     ovwr(hyper_ps, 'MASTER_SEED', args.master_seed)
     ovwr(hyper_ps, 'N_EPOCHS', args.n_epochs)
+    ovwr(hyper_ps, 'FORCE_RUN', args.force_run)
 
     # Potentially set seed
     if args.master_seed is not None:
