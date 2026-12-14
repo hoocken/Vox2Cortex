@@ -3,6 +3,12 @@ import torch
 from torch import Tensor
 from torch.distributions import Gamma
 from torchvision.transforms import functional
+from pytorch3d.structures import Meshes, Pointclouds
+from tqdm import tqdm
+import trimesh
+
+from utils.cortical_thickness import _point_mesh_face_distance_unidirectional
+from utils.coordinate_transform import unnormalize_vertices
 
 MatterInfo = TypedDict('NameInfo', {'wm': List[int], 'gm': List[int], 'csf': List[int]})
 
@@ -176,3 +182,43 @@ class DomainRandomization:
         image = normalize(image) # Normalize to [0, 1]
         
         return image
+
+
+class DomainRandomizationMesh:
+    def __init__(self):
+        pass
+
+    def generate_masks(self, shape, mesh_list, device):
+        H, W, D = shape
+
+        print(H, W, D)
+
+        h_coords = torch.arange(H, device=device) + 0.5
+        w_coords = torch.arange(W, device=device) + 0.5
+        d_coords = torch.arange(D, device=device) + 0.5
+
+        h_grid, w_grid, d_grid = torch.meshgrid(h_coords, w_coords, d_coords)
+
+        voxel_centers = torch.stack([h_grid, w_grid, d_grid], dim=-1).reshape(-1, 3)
+
+        pcd = Pointclouds(points=[voxel_centers])
+
+        print(mesh_list)
+        for meshes in mesh_list:
+            for (v, f) in tqdm(zip(meshes.verts_list(), meshes.faces_list())):
+                unnorm_v, faces = unnormalize_vertices(v, shape, f)
+                mesh = Meshes([unnorm_v.to(device)], [faces.to(device)])
+                # Compute distance
+                voxel_dist = _point_mesh_face_distance_unidirectional(
+                    pcd, mesh
+                )
+
+                print(voxel_dist)
+
+
+                mesh = trimesh.Trimesh(vertices=unnorm_v.cpu().numpy(), faces=faces.cpu().numpy())
+                inside_np = mesh.contains(voxel_centers.cpu().numpy())
+                inside_torch = torch.from_numpy(inside_np).to(device)
+                print(torch.unique(inside_torch))
+                voxel_dist = torch.where(inside_torch, -voxel_dist, voxel_dist)
+                print(voxel_dist)

@@ -37,7 +37,7 @@ from data.dataset import (
     flip_img,
     img_with_patch_size,
 )
-from data.domain_randomization import DomainRandomization
+from data.domain_randomization import DomainRandomization, DomainRandomizationMesh
 
 
 log = logger.get_std_logger(__name__)
@@ -645,6 +645,11 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
     def _create_voxel_labels_from_meshes(self, mesh_labels, mesh_label_names=None):
         """Return the voxelized meshes as 3D voxel labels."""
         data = []
+
+        print('Voxelizing')
+        dr = DomainRandomizationMesh()
+        dr.generate_masks(self.patch_size, mesh_labels, 'cuda:0')
+        raise Exception
         # Iterate over subjects
         for i, m in tqdm(
             enumerate(mesh_labels), position=0, leave=True, desc="Voxelize meshes..."

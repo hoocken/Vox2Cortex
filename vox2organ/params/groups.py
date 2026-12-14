@@ -97,6 +97,13 @@ hyper_ps_groups = {
         'STRUCTURE_TYPE': 'rh-only',
         'PATCH_SIZE': [96, 208, 192],
         'SELECT_PATCH_SIZE': [96, 208, 192],
+        'MODEL_CONFIG': {
+            # S2 I5
+            'GRAPH_CHANNELS': [256, 64, 64, 64, 64],
+            'N_EULER_STEPS': 1,
+            # Selected aggregation to save memory
+            'AGGREGATE_INDICES': [[4,5,6,7],[3,4,7,8],[2,3,8,9],[1,2,8,9]],
+        },
     },
 
     'V2C-Flow-F': {

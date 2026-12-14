@@ -25,7 +25,6 @@ from utils.eval_metrics import MeshDice
 from utils.coordinate_transform import normalize_vertices
 from utils.utils import update_dict
 from utils.mesh import register_mesh_to_voxel_seg
-from data.domain_randomization import DomainRandomization
 
 
 log = logger.get_std_logger(__name__)

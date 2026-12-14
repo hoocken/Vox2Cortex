@@ -239,11 +239,11 @@ hyper_ps_default = {
     # Check if data has been transformed correctly. This leads potentially to a
     # larger memory consumption since meshes are voxelized and voxel labels are
     # loaded (even though only one of them is typically used)
-    'SANITY_CHECK_DATA': False,
+    'SANITY_CHECK_DATA': True,
 
     # Choose either 'voxelized_meshes' or 'voxel_seg' segmentation ground truth
     # labels
-    'SEG_GROUND_TRUTH': 'voxel_seg',
+    'SEG_GROUND_TRUTH': 'voxelized_meshes',
 
     # Data augmentation
     'AUGMENT_TRAIN': False,
