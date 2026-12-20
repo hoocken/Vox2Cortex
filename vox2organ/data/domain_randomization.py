@@ -1,11 +1,14 @@
-from typing import List, TypedDict
+import os
+from pathlib import Path
+from typing import List, Sequence, Tuple, TypedDict
+import kaolin
+import numpy as np
 import torch
 from torch import Tensor
 from torch.distributions import Gamma
 from torchvision.transforms import functional
 from pytorch3d.structures import Meshes, Pointclouds
 from tqdm import tqdm
-import trimesh
 
 from utils.cortical_thickness import _point_mesh_face_distance_unidirectional
 from utils.coordinate_transform import unnormalize_vertices
@@ -47,7 +50,7 @@ class ComposeTransform:
         return result
 
 class GMMSampling:
-    def __init__(self, mean_range=(25, 200), smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5), **kwargs):
+    def __init__(self, mean_range=(25, 200), smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5), dist_range=(0.0, 1.0), **kwargs):
         """
         Parameters:
             means: List of means where means[k] is the mean of label k 
@@ -58,9 +61,9 @@ class GMMSampling:
         self.kernel_size = kernel_size
 
         self.std_range = std_range
+        self.dist_range = dist_range
 
-
-    def __call__(self, seg: Tensor, labels: List, matter_map: MatterInfo):
+    def __call__(self, seg: Tensor, labels: List, matter_map: MatterInfo, distances: Tensor = None):
         """
         Samples intensities conditioned on the labels. A contrast difference of 10
         is enforced between white matter, gray matter, and cerebrospinal fluid. The 
@@ -71,6 +74,9 @@ class GMMSampling:
             labels: List of all labels
             matter_map: A dictionary mapping 'wm', 'gm', and 'csf' to the labels.
         """
+        if distances:
+            weights = 1 - torch.clip(distances, *self.dist_range) / (self.dist_range[1] - self.dist_range[0])
+
         if len(seg.shape) == 3:
             seg = seg.unsqueeze(0)
 
@@ -79,15 +85,15 @@ class GMMSampling:
         seg = seg.to(dtype=torch.long)
         labels = torch.tensor(labels, dtype=torch.long, device=device)
 
+        def get_matter_mean(key: str):
+            return means[[i for i in matter_map[key]]]
+        
         while True:
             m = uniform_sample(len(labels), *self.mean_range).to(device) # Sample from U(min, max)
             means = torch.zeros(max(labels) + 1, device=device)
             means[labels] = m
 
-            # Enforce contrast diff of 10 between WM, GM, and CSF
-            def get_matter_mean(key: str):
-                return means[[i for i in matter_map[key]]]
-            
+            # Enforce contrast diff of at least 10 between WM, GM, and CSF
             wm_mean = get_matter_mean('wm')
             gm_mean = get_matter_mean('gm')
             csf_mean = get_matter_mean('csf')
@@ -99,7 +105,20 @@ class GMMSampling:
             ):
                 break
 
-        result = means[seg] # I(i) = mu_(L(i))
+        if weights:
+            result = torch.zeros(*seg.shape[1:], device=device)
+
+            # Paint GM first
+            result = torch.sum(weights[[i for i in matter_map['gm']]] * get_matter_mean('gm'), dim=0)
+
+            # Paint WM on GM
+            wm_weights = weights[[i for i in matter_map['wm']]]
+            result = torch.sum(result * (1 - wm_weights) + wm_weights * get_matter_mean('wm'), dim=0)
+
+            # Assemble everything
+            result[result != 0] = means[seg]
+        else:
+            result = means[seg] # I(i) = mu_(L(i))
         
         smoothing = uniform_sample(1, self.smoothing_range[0], self.smoothing_range[1]).item() # Sample from U(min, max)
         result = functional.gaussian_blur(result, self.kernel_size, smoothing).to(device) # Smoothing 
@@ -162,13 +181,16 @@ class BiasField:
 
 
 class DomainRandomization:
-    def __init__(self, **kwargs):
+    def __init__(self, from_mesh: bool = False, seg_mesh_path: str = None, force_sdf: bool = False, **kwargs):
         """
         Compose transformations from labelmaps to generate new data. First, it takes in a labelmap
         and does GMM sampling of the intensities. A contrast difference of 10 is enforced between the
         white matter, gray matter, and cerebrospinal fluid. Afterwards, a gamma transformation and a
         varying bias field is applied. Lastly, the intensities are normalized to be [0, 1]
         """
+        self.from_mesh = from_mesh
+        self.seg_mesh_path = seg_mesh_path
+        self.force_sdf = force_sdf
         self.compose = ComposeTransform([
             GMMSampling(**kwargs),
             GammaTransform(**kwargs),
@@ -183,42 +205,65 @@ class DomainRandomization:
         
         return image
 
+    def generate_sdf(
+        self,
+        shape: Tuple[int], 
+        mesh_list: List[Meshes],
+        name_list: List[str],
+        all_ids: Sequence, 
+        device: torch.device
+    ):
+        """
+        Generate SDF for voxels from each mesh according to shape and mesh in mesh_list.
+        This function calculates the SDF for each point centered on each voxel towards the mesh.
+        """
+        if self.seg_mesh_path is None or not self.from_mesh:
+            return
 
-class DomainRandomizationMesh:
-    def __init__(self):
-        pass
+        save_path = Path(self.seg_mesh_path)
+        
+        # Check if path exists and force SDF is false
+        if save_path.exists() and not self.force_sdf:
+            return
+        
+        save_path.mkdir(exist_ok=True)
 
-    def generate_masks(self, shape, mesh_list, device):
         H, W, D = shape
-
-        print(H, W, D)
-
-        h_coords = torch.arange(H, device=device) + 0.5
-        w_coords = torch.arange(W, device=device) + 0.5
-        d_coords = torch.arange(D, device=device) + 0.5
+        
+        h_coords = torch.arange(H, device=device)
+        w_coords = torch.arange(W, device=device)
+        d_coords = torch.arange(D, device=device)
 
         h_grid, w_grid, d_grid = torch.meshgrid(h_coords, w_coords, d_coords)
 
-        voxel_centers = torch.stack([h_grid, w_grid, d_grid], dim=-1).reshape(-1, 3)
+        voxel_coords = torch.stack([h_grid, w_grid, d_grid], dim=-1).reshape(-1, 3)
+        voxel_centers = voxel_coords + 0.5
+        voxel_coords = voxel_coords.to(dtype=torch.long)
 
         pcd = Pointclouds(points=[voxel_centers])
-
-        print(mesh_list)
-        for meshes in mesh_list:
-            for (v, f) in tqdm(zip(meshes.verts_list(), meshes.faces_list())):
+        N = max([s for l in self.matter_map.values() for s in l])
+        for id, meshes in tqdm(zip(all_ids, mesh_list), desc="Creating SDFs...", total=len(all_ids)):
+            weights = torch.zeros((N + 1, *shape), device=device)
+            for name, v, f in zip(name_list, meshes.verts_list(), meshes.faces_list()):
                 unnorm_v, faces = unnormalize_vertices(v, shape, f)
                 mesh = Meshes([unnorm_v.to(device)], [faces.to(device)])
+
                 # Compute distance
                 voxel_dist = _point_mesh_face_distance_unidirectional(
                     pcd, mesh
                 )
 
-                print(voxel_dist)
+                # Compute insides
+                inside = kaolin.ops.mesh.check_sign(
+                    mesh.verts_padded(), mesh.faces_packed(), voxel_centers.unsqueeze(0)
+                ).squeeze(0)
 
+                sdf = torch.where(inside, -voxel_dist, voxel_dist)
 
-                mesh = trimesh.Trimesh(vertices=unnorm_v.cpu().numpy(), faces=faces.cpu().numpy())
-                inside_np = mesh.contains(voxel_centers.cpu().numpy())
-                inside_torch = torch.from_numpy(inside_np).to(device)
-                print(torch.unique(inside_torch))
-                voxel_dist = torch.where(inside_torch, -voxel_dist, voxel_dist)
-                print(voxel_dist)
+                is_pial = 'pial' in name
+                is_lh = 'lh' in name
+
+                i = self.matter_map['gm' if is_pial else 'wm'][0 if is_lh else 1]
+                weights[i][voxel_coords.unbind(-1)] = sdf
+
+            np.save(save_path / id, weights.cpu().numpy())

@@ -37,7 +37,7 @@ from data.dataset import (
     flip_img,
     img_with_patch_size,
 )
-from data.domain_randomization import DomainRandomization, DomainRandomizationMesh
+from data.domain_randomization import DomainRandomization
 
 
 log = logger.get_std_logger(__name__)
@@ -104,6 +104,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         n_ref_points_per_structure: int,
         image_file_name: str,
         mesh_file_names: str,
+        device,
         seg_file_name: Sequence[str] = None,
         voxelized_mesh_file_names: Sequence[str] = None,
         augment: bool = False,
@@ -167,6 +168,13 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             self.original_images = self.images.copy()
             self.original_labels = self.voxel_labels.copy()
             self.domain_randomization = DomainRandomization(**domain_randomization)
+            self.domain_randomization.generate_sdf(
+                self.patch_size,
+                self.mesh_labels,
+                self.mesh_label_names.keys(),
+                self.ids,
+                device[0],
+            )
 
         # if self._augment:
         #    self.check_augmentation_normals()
@@ -646,10 +654,6 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         """Return the voxelized meshes as 3D voxel labels."""
         data = []
 
-        print('Voxelizing')
-        dr = DomainRandomizationMesh()
-        dr.generate_masks(self.patch_size, mesh_labels, 'cuda:0')
-        raise Exception
         # Iterate over subjects
         for i, m in tqdm(
             enumerate(mesh_labels), position=0, leave=True, desc="Voxelize meshes..."

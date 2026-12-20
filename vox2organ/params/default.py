@@ -109,6 +109,9 @@ hyper_ps_default = {
     # If True, applies Domain Randomization
     'DOMAIN_RANDOMIZATION': {
         'apply': ['validate', 'test'], # 'test', 'validate'
+        'from_mesh': True,
+        'seg_mesh_path': '../sdfs',
+        'force_sdf': True,
         'batch_size': 32,
         'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
     },
@@ -239,11 +242,11 @@ hyper_ps_default = {
     # Check if data has been transformed correctly. This leads potentially to a
     # larger memory consumption since meshes are voxelized and voxel labels are
     # loaded (even though only one of them is typically used)
-    'SANITY_CHECK_DATA': True,
+    'SANITY_CHECK_DATA': False,
 
     # Choose either 'voxelized_meshes' or 'voxel_seg' segmentation ground truth
     # labels
-    'SEG_GROUND_TRUTH': 'voxelized_meshes',
+    'SEG_GROUND_TRUTH': 'voxel_seg',
 
     # Data augmentation
     'AUGMENT_TRAIN': False,
