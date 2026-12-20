@@ -491,15 +491,17 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         N = len(self.original_labels)
         random_index = random.sample(range(len(self.original_labels)), len(self.original_labels))
         randomized_labels = [self.original_labels[i] for i in random_index]
+        randomized_ids = [self.get_ID_from_index(i) for i in random_index]
 
         res_images = []
         res_labels = []
         for i in tqdm(range(0, N, dr_batch_size), desc="Applying domain randomization..."):
             end_range = i + dr_batch_size if i + dr_batch_size < N else N
             labels = randomized_labels[i:end_range]
+            ids = randomized_ids[i:end_range]
             labels = torch.stack(labels).to(device)
 
-            images = self.domain_randomization.generate_data(labels, device)
+            images = self.domain_randomization.generate_data(labels, device, ids)
             images = images.squeeze(1) # Squeeze color channel
             images = list(torch.unbind(images.cpu(), dim=0)) # Change back to list
 
