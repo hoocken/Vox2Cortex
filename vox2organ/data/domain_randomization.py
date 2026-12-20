@@ -1,3 +1,4 @@
+from collections import defaultdict
 import os
 from pathlib import Path
 from typing import List, Sequence, Tuple, TypedDict
@@ -73,8 +74,10 @@ class GMMSampling:
             seg: Labelmap (H, W, D) or (N, H, W, D)
             labels: List of all labels
             matter_map: A dictionary mapping 'wm', 'gm', and 'csf' to the labels.
+            distances: Tensor of shape (N, 4, H, W, D) where the GM takes the first two channels, and WM 
+                takes the other. In GM, 0 is LH and 1 is RH. The same applies to WM.
         """
-        if distances:
+        if not distances is None:
             weights = 1 - torch.clip(distances, *self.dist_range) / (self.dist_range[1] - self.dist_range[0])
 
         if len(seg.shape) == 3:
@@ -105,18 +108,20 @@ class GMMSampling:
             ):
                 break
 
-        if weights:
-            result = torch.zeros(*seg.shape[1:], device=device)
+        if not distances is None:
+            result = get_matter_mean('csf').expand(seg.shape)
 
             # Paint GM first
-            result = torch.sum(weights[[i for i in matter_map['gm']]] * get_matter_mean('gm'), dim=0)
+            gm_weights = weights[:, :2]
+            result = torch.sum(result[:, None] * (1 - gm_weights) + gm_weights * (get_matter_mean('gm')[None, :, None, None, None]), dim=1)
 
             # Paint WM on GM
-            wm_weights = weights[[i for i in matter_map['wm']]]
-            result = torch.sum(result * (1 - wm_weights) + wm_weights * get_matter_mean('wm'), dim=0)
+            wm_weights = weights[:, 2:]
+            result = torch.sum(result[:, None] * (1 - wm_weights) + wm_weights * get_matter_mean('wm')[None, :, None, None, None], dim=1)
 
-            # Assemble everything
-            result[result != 0] = means[seg]
+            # # Assemble everything
+            mask = torch.isin(seg, torch.tensor([i for l in matter_map.values() for i in l], device=device), invert=True) # Get all segs not CSF, WM, or GM
+            result[mask] = means[seg][mask]
         else:
             result = means[seg] # I(i) = mu_(L(i))
         
@@ -191,6 +196,8 @@ class DomainRandomization:
         self.from_mesh = from_mesh
         self.seg_mesh_path = seg_mesh_path
         self.force_sdf = force_sdf
+        self.mesh_cache = defaultdict(None)
+        self.mesh_name_key = defaultdict(None)
         self.compose = ComposeTransform([
             GMMSampling(**kwargs),
             GammaTransform(**kwargs),
@@ -198,9 +205,23 @@ class DomainRandomization:
         ])
         self.matter_map: MatterInfo = kwargs.get('matter_map', {})
 
-    def generate_data(self, label: Tensor, device: torch.device):
+    def generate_data(self, label: Tensor, device: torch.device, ids: List[str]):
+        distances = None
+        if self.from_mesh:
+            distances = torch.zeros((label.shape[0], 4, *label.shape[-3:]), device=device)
+            for i, id in enumerate(ids):
+                if not id in self.mesh_cache:
+                    mesh_sdf_loaded = np.load(Path(self.seg_mesh_path) / (id + '.npz'))
+                    self.mesh_cache[id] = { k: mesh_sdf_loaded[k] for k in mesh_sdf_loaded.files }
+
+                for k in self.mesh_cache[id]:
+                    is_pial = 'pial' in k
+                    is_lh = 'lh' in k
+                    index = (0 if is_pial else 2) + (0 if is_lh else 1)
+                    distances[i][index] = torch.from_numpy(self.mesh_cache[id][k]).to(device)
+
         label = label.to(device)
-        image = self.compose(label, torch.unique(label).tolist(), self.matter_map)
+        image = self.compose(label, torch.unique(label).tolist(), self.matter_map, distances)
         image = normalize(image) # Normalize to [0, 1]
         
         return image
@@ -221,11 +242,6 @@ class DomainRandomization:
             return
 
         save_path = Path(self.seg_mesh_path)
-        
-        # Check if path exists and force SDF is false
-        if save_path.exists() and not self.force_sdf:
-            return
-        
         save_path.mkdir(exist_ok=True)
 
         H, W, D = shape
@@ -241,10 +257,12 @@ class DomainRandomization:
         voxel_coords = voxel_coords.to(dtype=torch.long)
 
         pcd = Pointclouds(points=[voxel_centers])
-        N = max([s for l in self.matter_map.values() for s in l])
         for id, meshes in tqdm(zip(all_ids, mesh_list), desc="Creating SDFs...", total=len(all_ids)):
-            weights = torch.zeros((N + 1, *shape), device=device)
-            for name, v, f in zip(name_list, meshes.verts_list(), meshes.faces_list()):
+            weight_dict = {}
+            for (name, v, f) in zip(name_list, meshes.verts_list(), meshes.faces_list()):
+                if (save_path / (name + '.npy')).is_file() and not self.force_sdf:
+                    continue
+
                 unnorm_v, faces = unnormalize_vertices(v, shape, f)
                 mesh = Meshes([unnorm_v.to(device)], [faces.to(device)])
 
@@ -259,11 +277,6 @@ class DomainRandomization:
                 ).squeeze(0)
 
                 sdf = torch.where(inside, -voxel_dist, voxel_dist)
+                weight_dict[name] = sdf.reshape(shape).cpu().numpy()
 
-                is_pial = 'pial' in name
-                is_lh = 'lh' in name
-
-                i = self.matter_map['gm' if is_pial else 'wm'][0 if is_lh else 1]
-                weights[i][voxel_coords.unbind(-1)] = sdf
-
-            np.save(save_path / id, weights.cpu().numpy())
+            np.savez(save_path / id, **weight_dict)
