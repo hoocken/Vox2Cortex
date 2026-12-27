@@ -1,4 +1,6 @@
 *.swp
+*.npy
+*.npz
 __pycache__/
 experiments/
 misc/
