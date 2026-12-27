@@ -51,12 +51,13 @@ class ComposeTransform:
         return result
 
 class GMMSampling:
-    def __init__(self, mean_range=(25, 200), smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5), dist_range=(0.0, 1.0), **kwargs):
+    def __init__(self, mean_range=(25, 200), label_constraint=10, smoothing_range=(0.5, 1.2), kernel_size=5, std_range=(0, 5), dist_range=(0.0, 1.0), **kwargs):
         """
         Parameters:
             means: List of means where means[k] is the mean of label k 
         """
         self.mean_range = mean_range
+        self.label_constraint = label_constraint
 
         self.smoothing_range = smoothing_range 
         self.kernel_size = kernel_size
@@ -64,7 +65,7 @@ class GMMSampling:
         self.std_range = std_range
         self.dist_range = dist_range
 
-    def __call__(self, seg: Tensor, labels: List, matter_map: MatterInfo, distances: Tensor = None):
+    def __call__(self, seg: Tensor, labels: List, matter_map: MatterInfo, distances: Tensor = None, ignored_indices: Tensor = None):
         """
         Samples intensities conditioned on the labels. A contrast difference of 10
         is enforced between white matter, gray matter, and cerebrospinal fluid. The 
@@ -78,7 +79,8 @@ class GMMSampling:
                 takes the other. In GM, 0 is LH and 1 is RH. The same applies to WM.
         """
         if not distances is None:
-            weights = 1 - torch.clip(distances, *self.dist_range) / (self.dist_range[1] - self.dist_range[0])
+            weights = 1 - ((torch.clip(distances, *self.dist_range) - self.dist_range[0])/(self.dist_range[1] - self.dist_range[0]))
+            weights[:, ignored_indices] = 0
 
         if len(seg.shape) == 3:
             seg = seg.unsqueeze(0)
@@ -96,15 +98,15 @@ class GMMSampling:
             means = torch.zeros(max(labels) + 1, device=device)
             means[labels] = m
 
-            # Enforce contrast diff of at least 10 between WM, GM, and CSF
+            # Enforce contrast diff of at least `self.label_constraint` between WM, GM, and CSF
             wm_mean = get_matter_mean('wm')
             gm_mean = get_matter_mean('gm')
             csf_mean = get_matter_mean('csf')
 
             if (
-                torch.any(torch.abs(wm_mean - gm_mean) >= 10) and
-                torch.any(torch.abs(wm_mean - csf_mean) >= 10) and
-                torch.any(torch.abs(gm_mean - csf_mean) >= 10)
+                torch.all(torch.abs(wm_mean - gm_mean) >= self.label_constraint) and
+                torch.all(torch.abs(wm_mean - csf_mean) >= self.label_constraint) and
+                torch.all(torch.abs(gm_mean - csf_mean) >= self.label_constraint)
             ):
                 break
 
@@ -113,14 +115,16 @@ class GMMSampling:
 
             # Paint GM first
             gm_weights = weights[:, :2]
-            result = torch.sum(result[:, None] * (1 - gm_weights) + gm_weights * (get_matter_mean('gm')[None, :, None, None, None]), dim=1)
+            result = torch.sum(result[:, None] * (1 - gm_weights) + gm_weights * get_matter_mean('gm')[None, :, None, None, None], dim=1)
 
             # Paint WM on GM
             wm_weights = weights[:, 2:]
             result = torch.sum(result[:, None] * (1 - wm_weights) + wm_weights * get_matter_mean('wm')[None, :, None, None, None], dim=1)
 
-            # # Assemble everything
-            mask = torch.isin(seg, torch.tensor([i for l in matter_map.values() for i in l], device=device), invert=True) # Get all segs not CSF, WM, or GM
+            # Assemble everything
+            matter_indices = matter_map['gm'] + matter_map['wm']
+            ignored_mask_indices = [matter_indices[i] for i in torch.unique(ignored_indices)]
+            mask = torch.isin(seg, torch.tensor([i for l in matter_map.values() for i in l if not i in ignored_mask_indices], device=device), invert=True) # Get all segs not CSF, WM, or GM
             result[mask] = means[seg][mask]
         else:
             result = means[seg] # I(i) = mu_(L(i))
@@ -186,7 +190,7 @@ class BiasField:
 
 
 class DomainRandomization:
-    def __init__(self, from_mesh: bool = False, seg_mesh_path: str = None, force_sdf: bool = False, **kwargs):
+    def __init__(self, from_mesh: bool = False, seg_mesh_path: str = None, force_sdf: bool = False, use_vox_mesh: bool = False, **kwargs):
         """
         Compose transformations from labelmaps to generate new data. First, it takes in a labelmap
         and does GMM sampling of the intensities. A contrast difference of 10 is enforced between the
@@ -196,6 +200,8 @@ class DomainRandomization:
         self.from_mesh = from_mesh
         self.seg_mesh_path = seg_mesh_path
         self.force_sdf = force_sdf
+        self.use_vox_mesh = use_vox_mesh
+
         self.mesh_cache = defaultdict(None)
         self.mesh_name_key = defaultdict(None)
         self.compose = ComposeTransform([
@@ -205,26 +211,74 @@ class DomainRandomization:
         ])
         self.matter_map: MatterInfo = kwargs.get('matter_map', {})
 
+    def _load_sdfs(self, label: Tensor, device: torch.device, ids: List[str]):
+        """
+        Loads SDFs from saved files according to `ids` to the shape of `label`.
+        
+        Parameters:
+            label: Tensor of shape (N, H, W, D)
+            device: Torch device
+            ids: Mesh IDs to load
+
+        Returns:
+            distances: Tensor of shape (N, 4, H, W, D) with channel 0, 1, 2, 3 
+                being `lh_pial`, `lh_wm`, `rh_pial`, `rh_wm` respectively
+            ignored_indices: List of indices where the channel is not used.
+        """
+        distances = torch.zeros((label.shape[0], 4, *label.shape[-3:]), device=device)
+        ignored_indices = None
+        for i, id in enumerate(ids):
+            if not id in self.mesh_cache:
+                mesh_sdf_loaded = np.load(Path(self.seg_mesh_path) / (id + '.npz'))
+                self.mesh_cache[id] = { k: mesh_sdf_loaded[k] for k in mesh_sdf_loaded.files }
+
+            if ignored_indices is None:
+                ignored_indices = list(range(4))
+
+            for k in self.mesh_cache[id]:
+                is_pial = 'pial' in k
+                is_lh = 'lh' in k
+                index = (0 if is_pial else 2) + (0 if is_lh else 1)
+
+                if ignored_indices is not None and index in ignored_indices:
+                    ignored_indices.remove(index)
+                
+                distances[i][index] = torch.from_numpy(self.mesh_cache[id][k]).to(device)
+
+        return distances, ignored_indices
+
     def generate_data(self, label: Tensor, device: torch.device, ids: List[str]):
         distances = None
-        if self.from_mesh:
-            distances = torch.zeros((label.shape[0], 4, *label.shape[-3:]), device=device)
-            for i, id in enumerate(ids):
-                if not id in self.mesh_cache:
-                    mesh_sdf_loaded = np.load(Path(self.seg_mesh_path) / (id + '.npz'))
-                    self.mesh_cache[id] = { k: mesh_sdf_loaded[k] for k in mesh_sdf_loaded.files }
+        ignored_indices = None
 
-                for k in self.mesh_cache[id]:
-                    is_pial = 'pial' in k
-                    is_lh = 'lh' in k
-                    index = (0 if is_pial else 2) + (0 if is_lh else 1)
-                    distances[i][index] = torch.from_numpy(self.mesh_cache[id][k]).to(device)
+        if self.from_mesh:
+            distances, ignored_indices = self._load_sdfs(label, device, ids)
+            ignored_indices = torch.tensor(ignored_indices)
 
         label = label.to(device)
-        image = self.compose(label, torch.unique(label).tolist(), self.matter_map, distances)
+        image = self.compose(label, torch.unique(label).tolist(), self.matter_map, distances, ignored_indices)
         image = normalize(image) # Normalize to [0, 1]
         
         return image
+
+    def generate_vox_mesh_from_sdf(self, label: Tensor, device: torch.device, ids: List[str]):
+        """
+        Parameters:
+            label: Tensor of shape (N, H, W, D)
+        """ 
+        distances, ignored_indices = self._load_sdfs(label, device, ids)
+        vox_mesh = torch.zeros_like(label, device=device)
+
+        mask_index = 0
+
+        for i in range(4):
+            if i in ignored_indices:
+                continue
+
+            mask_index += 1
+            vox_mesh[distances[:, i] <= 0] = mask_index
+
+        return vox_mesh
 
     def generate_sdf(
         self,
@@ -258,11 +312,11 @@ class DomainRandomization:
 
         pcd = Pointclouds(points=[voxel_centers])
         for id, meshes in tqdm(zip(all_ids, mesh_list), desc="Creating SDFs...", total=len(all_ids)):
+            if (save_path / (id + '.npz')).is_file() and not self.force_sdf:
+                continue
+
             weight_dict = {}
             for (name, v, f) in zip(name_list, meshes.verts_list(), meshes.faces_list()):
-                if (save_path / (name + '.npy')).is_file() and not self.force_sdf:
-                    continue
-
                 unnorm_v, faces = unnormalize_vertices(v, shape, f)
                 mesh = Meshes([unnorm_v.to(device)], [faces.to(device)])
 

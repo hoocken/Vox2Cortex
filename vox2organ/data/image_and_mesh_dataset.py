@@ -163,7 +163,6 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
         assert self.__len__() == len(self.mesh_labels)
         assert self.__len__() == len(self.trans_affine)
 
-        self.domain_randomization = None
         if domain_randomization:
             self.original_images = self.images.copy()
             self.original_labels = self.voxel_labels.copy()
@@ -173,7 +172,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                 self.mesh_labels,
                 self.mesh_label_names.keys(),
                 self.ids,
-                device[0],
+                device if isinstance(device, str) else device[0],
             )
 
         # if self._augment:
@@ -205,6 +204,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             self.voxel_labels, _ = self._load_data3D_and_transform(
                 seg_file_name, is_label=True
             )
+
             if not self.domain_randomization:
                 self.voxel_labels = [
                     combine_labels(vl, self.voxel_label_names, self.LabelMap)
@@ -505,10 +505,13 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
             images = images.squeeze(1) # Squeeze color channel
             images = list(torch.unbind(images.cpu(), dim=0)) # Change back to list
 
-            labels = [
-                combine_labels(vl, self.voxel_label_names, self.LabelMap)
-                for vl in labels
-            ]
+            if not self.domain_randomization.use_vox_mesh:
+                labels = [
+                    combine_labels(vl, self.voxel_label_names, self.LabelMap)
+                    for vl in labels
+                ]
+            else:
+                labels = self.domain_randomization.generate_vox_mesh_from_sdf(labels, device, ids)
 
             res_images.extend(images)
             res_labels.extend(labels)
@@ -671,7 +674,7 @@ class ImageAndMeshDataset(DatasetHandler, ABC):
                         continue
 
                 voxelized[voxel_label != 0] = j + 1
-
+        
             data.append(voxelized)
 
         return data

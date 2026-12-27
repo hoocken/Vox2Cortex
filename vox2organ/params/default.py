@@ -106,12 +106,15 @@ hyper_ps_default = {
     # Whether to do overfitting; this is helpful for debugging
     'OVERFIT': False,
 
-    # If True, applies Domain Randomization
+    # If not None, applies Domain Randomization
     'DOMAIN_RANDOMIZATION': {
         'apply': ['validate', 'test'], # 'test', 'validate'
         'from_mesh': True,
         'seg_mesh_path': '../sdfs',
-        'force_sdf': True,
+        'use_vox_mesh': True, # If True, use voxelized mesh as labels. Data is taken from saved SDF
+        # 'label_constraint': 20,
+        'dist_range': (0.0, 1.0),
+        'force_sdf': False, # If True, forces recalculation of SDF everytime 'from_mesh' is True, regardless if the file already exists.
         'batch_size': 32,
         'matter_map': {'wm': [2, 41], 'gm': [3, 42], 'csf': [24]}
     },

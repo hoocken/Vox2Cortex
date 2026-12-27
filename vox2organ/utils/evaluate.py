@@ -316,6 +316,16 @@ class ModelEvaluator:
         data_fn = os.path.join(subdir, f"data_epoch_{epoch}.nii.gz")
         nib.save(data_nifti, data_fn)
 
+        label = self._dataset.label_to_original_size(
+            data["voxel_label"], is_label=True
+        )
+        label_nifti = nib.Nifti1Image(
+            label.cpu().numpy(),
+            self._dataset.image_affine(index),
+        )
+        label_fn = os.path.join(subdir, f"label_epoch_{epoch}.nii.gz")
+        nib.save(label_nifti, label_fn)
+
         if voxel_pred is not None:
             pred_nifti = nib.Nifti1Image(
                 voxel_pred.cpu().numpy(),
